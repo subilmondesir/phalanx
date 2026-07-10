@@ -1,0 +1,332 @@
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════════════════════
+# 🛡️ PHALANX v1.0.0 — AWS EC2 Guardian Infrastructure Suite
+# ═══════════════════════════════════════════════════════════════════════════════
+# Point d'entrée principal de la CLI PHALANX || Main entry point of the PHALANX CLI
+# Usage: phalanx <command> [options]
+# ═══════════════════════════════════════════════════════════════════════════════
+
+set -euo pipefail
+IFS=$'\n\t'
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Détection du chemin d'installation || Detecting installation path
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Résout le chemin réel du script (suit les symlinks) || Resolves the real path of the script (follows symlinks)
+_phalanx_resolve_path() {
+    local source="${BASH_SOURCE[0]}"
+    while [[ -L "$source" ]]; do
+        local dir
+        dir=$(cd -P "$(dirname "$source")" && pwd)
+        source=$(readlink "$source")
+        [[ "$source" != /* ]] && source="$dir/$source"
+    done
+    cd -P "$(dirname "$source")" && pwd
+}
+
+# Définit PHALANX_ROOT || Define PHALANX_ROOT
+declare -gr PHALANX_ROOT="$(_phalanx_resolve_path)"
+export PHALANX_ROOT
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Chargement des modules core || Loading core modules
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# shellcheck source=core/colors.sh
+source "${PHALANX_ROOT}/core/colors.sh"
+# shellcheck source=core/logger.sh
+source "${PHALANX_ROOT}/core/logger.sh"
+# shellcheck source=core/validators.sh
+source "${PHALANX_ROOT}/core/validators.sh"
+# shellcheck source=core/config.sh
+source "${PHALANX_ROOT}/core/config.sh"
+# shellcheck source=core/aws.sh
+source "${PHALANX_ROOT}/core/aws.sh"
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Commandes disponibles || Available commands
+# ═══════════════════════════════════════════════════════════════════════════════
+
+declare -grA PHALANX_COMMANDS=(
+    [connect]="Connexion SSH avec autorisation automatique du Security Group || SSH connection with automatic Security Group authorization"
+    [disconnect]="Révocation des règles SSH du Security Group || Revocation of SSH rules from the Security Group"
+    [mount]="Montage SSHFS d'un répertoire EC2 || SSHFS mount of a remote EC2 directory"
+    [discover]="Découverte et analyse de sécurité du système || System security discovery and analysis"
+    [harden]="Durcissement sécurisé de l'instance EC2 || Complete secure hardening of the EC2 instance"
+    [config]="Gestion de la configuration || Configuration management"
+    [status]="Affiche le statut actuel || Displays the current system status"
+)
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Affichage de l'aide || Help display
+# ═══════════════════════════════════════════════════════════════════════════════
+
+phalanx_help() {
+    phalanx_header
+    
+    echo ""
+    echo -e "${STY_BOLD}USAGE${RST}"
+    echo -e "    phalanx <command> [options]"
+    echo ""
+    
+    echo -e "${STY_BOLD}COMMANDS${RST}"
+    for cmd in "${!PHALANX_COMMANDS[@]}"; do
+        printf "    ${PHALANX_GOLD}%-12s${RST}  %s\n" "$cmd" "${PHALANX_COMMANDS[$cmd]}"
+    done | sort
+    echo ""
+    
+    echo -e "${STY_BOLD}GLOBAL OPTIONS${RST}"
+    echo -e "    ${PHALANX_AZURE}-h, --help${RST}       Affiche cette aide || Displays help"
+    echo -e "    ${PHALANX_AZURE}-v, --version${RST}    Affiche la version || Displays version"
+    echo -e "    ${PHALANX_AZURE}--debug${RST}          Active le mode debug || Enables DEBUG mode"
+    echo -e "    ${PHALANX_AZURE}--no-color${RST}       Désactive les couleurs || Disables colors"
+    echo ""
+    
+    echo -e "${STY_BOLD}CONFIGURATION${RST}"
+    echo -e "    Fichier: ${PHALANX_AZURE}~/.phalanx.env${RST}"
+    echo -e "    Générer: ${PHALANX_AZURE}phalanx config --init${RST}"
+    echo ""
+    
+    echo -e "${STY_BOLD}EXAMPLES${RST}"
+    echo -e "    ${PHALANX_SLATE}# Connexion SSH avec autorisation automatique${RST}"
+    phalanx_code "phalanx connect"
+    echo ""
+    echo -e "    ${PHALANX_SLATE}# Montage SSHFS${RST}"
+    phalanx_code "phalanx mount --remote /home/ec2-user --local ~/ec2"
+    echo ""
+    echo -e "    ${PHALANX_SLATE}# Durcissement de sécurité${RST}"
+    phalanx_code "phalanx harden --ssh-port 2222"
+    echo ""
+    
+    echo -e "${STY_BOLD}DOCUMENTATION${RST}"
+    echo -e "    ${PHALANX_AZURE}https://github.com/subilmondesir/phalanx${RST}"
+    echo ""
+}
+
+# Affiche la version
+phalanx_version() {
+    echo -e "${PHALANX_GOLD}${ICO_SHIELD} PHALANX${RST} v${PHALANX_VERSION}"
+    echo -e "${PHALANX_SLATE}AWS EC2 Guardian Infrastructure Suite${RST}"
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Commande: status || Status command
+# ═══════════════════════════════════════════════════════════════════════════════
+
+cmd_status() {
+    phalanx_header
+    
+    phalanx_section "Environnement"
+    log_kv "PHALANX_ROOT" "$PHALANX_ROOT"
+    log_kv "Version" "$PHALANX_VERSION"
+    log_kv "Log Level" "${PHALANX_LOG_LEVEL:-INFO}"
+    
+    phalanx_section "Configuration AWS"
+    
+    # Vérifie AWS CLI || Check AWS CLI
+    if command -v aws &>/dev/null; then
+        log_item "${ICO_SUCCESS} AWS CLI installé"
+        
+        if aws sts get-caller-identity &>/dev/null; then
+            log_item "${ICO_SUCCESS} Credentials configurés"
+            log_kv "Profile" "${AWS_PROFILE:-default}"
+            log_kv "Region" "${AWS_REGION:-auto}"
+        else
+            log_item "${ICO_ERROR} Credentials non configurés"
+        fi
+    else
+        log_item "${ICO_ERROR} AWS CLI non installé"
+    fi
+    
+    phalanx_section "Instance Cible"
+    
+    if [[ -n "${AWS_INSTANCE_ID:-}" ]]; then
+        log_kv "Instance ID" "$AWS_INSTANCE_ID"
+    elif [[ -n "${AWS_INSTANCE_NAME:-}" ]]; then
+        log_kv "Instance Name" "$AWS_INSTANCE_NAME"
+    else
+        log_item "${PHALANX_SLATE}Non configurée (auto-détection)${RST}"
+    fi
+    
+    if [[ -n "${AWS_SG_ID:-}" ]]; then
+        log_kv "Security Group" "$AWS_SG_ID"
+    fi
+    
+    phalanx_section "SSH"
+    log_kv "User" "${AWS_SSH_USER:-ec2-user}"
+    log_kv "Port" "${AWS_SSH_PORT:-22}"
+    
+    if [[ -n "${AWS_KEY_PATH:-}" ]]; then
+        if [[ -f "$AWS_KEY_PATH" ]]; then
+            log_kv "Key" "${AWS_KEY_PATH} ${ICO_SUCCESS}"
+        else
+            log_kv "Key" "${AWS_KEY_PATH} ${ICO_ERROR} (introuvable)"
+        fi
+    else
+        log_kv "Key" "${PHALANX_BRONZE}Non configurée${RST}"
+    fi
+    
+    phalanx_section "État"
+    
+    local last_cidr
+    last_cidr=$(phalanx_state_get "last_authorized_cidr" "")
+    if [[ -n "$last_cidr" ]]; then
+        log_kv "Dernière IP autorisée" "$last_cidr"
+        log_kv "Security Group" "$(phalanx_state_get 'last_sg_id' 'N/A')"
+    else
+        log_item "${PHALANX_SLATE}Aucune session active${RST}"
+    fi
+    
+    echo ""
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Commande: config || Config command
+# ═══════════════════════════════════════════════════════════════════════════════
+
+cmd_config() {
+    local action="${1:-show}"
+    shift || true
+    
+    case "$action" in
+        show)
+            phalanx_header
+            phalanx_show_config
+            ;;
+        --init|init)
+            local output="${1:-${HOME}/.phalanx.env}"
+            phalanx_generate_config_template "$output"
+            echo ""
+            echo -e "${PHALANX_GOLD}${ICO_INFO}${RST} Éditez le fichier puis rechargez:"
+            phalanx_code "nano ${output}"
+            ;;
+        --edit|edit)
+            local editor="${EDITOR:-nano}"
+            local config_file="${HOME}/.phalanx.env"
+            if [[ -f "$config_file" ]]; then
+                "$editor" "$config_file"
+            else
+                log_warn "Configuration non trouvée. Création..."
+                phalanx_generate_config_template "$config_file"
+                "$editor" "$config_file"
+            fi
+            ;;
+        *)
+            log_error "Action config inconnue: ${action}"
+            echo "Usage: phalanx config [show|--init|--edit]"
+            return 1
+            ;;
+    esac
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Dispatcher de commandes || Command dispatcher
+# ═══════════════════════════════════════════════════════════════════════════════
+
+dispatch_command() {
+    local cmd="$1"
+    shift || true
+    
+    local cmd_file="${PHALANX_ROOT}/commands/${cmd}.sh"
+    
+    # Commandes intégrées || Built-in commands
+    case "$cmd" in
+        status)
+            cmd_status "$@"
+            return $?
+            ;;
+        config)
+            cmd_config "$@"
+            return $?
+            ;;
+    esac
+    
+    # Commandes externes || External commands
+    if [[ -f "$cmd_file" ]]; then
+        # shellcheck source=/dev/null
+        source "$cmd_file"
+        
+        # Appelle la fonction principale de la commande || Call the main function of the command
+        local main_func="phalanx_cmd_${cmd}"
+        if declare -f "$main_func" &>/dev/null; then
+            "$main_func" "$@"
+        else
+            log_error "Fonction ${main_func} non trouvée dans ${cmd_file}"
+            return 1
+        fi
+    else
+        log_error "Commande inconnue: ${cmd}"
+        echo ""
+        echo "Commandes disponibles:"
+        for c in "${!PHALANX_COMMANDS[@]}"; do
+            echo "  - $c"
+        done | sort
+        echo ""
+        echo "Utilisez 'phalanx --help' pour plus d'informations."
+        return 1
+    fi
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Point d'entrée principal || Main entry point
+# ═══════════════════════════════════════════════════════════════════════════════
+
+main() {
+    # Parse les options globales
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                phalanx_help
+                exit 0
+                ;;
+            -v|--version)
+                phalanx_version
+                exit 0
+                ;;
+            --debug)
+                phalanx_set_log_level "DEBUG"
+                shift
+                ;;
+            --no-color)
+                export NO_COLOR=1
+                shift
+                ;;
+            -*)
+                log_error "Option inconnue: $1"
+                echo "Utilisez 'phalanx --help' pour voir les options disponibles."
+                exit 1
+                ;;
+            *)
+                break
+                ;;
+        esac
+    done
+    
+    # Charge la configuration || Load configuration
+    phalanx_load_config
+    
+    # Si aucune commande, affiche l'aide || If no command, show help
+    if [[ $# -eq 0 ]]; then
+        phalanx_help
+        exit 0
+    fi
+    
+    # Dispatch la commande || Dispatch the command
+    local command="$1"
+    shift
+    
+    dispatch_command "$command" "$@"
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Exécution || Execution
+# ═══════════════════════════════════════════════════════════════════════════════
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# EOF :: phalanx
+# ═══════════════════════════════════════════════════════════════════════════════
