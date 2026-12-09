@@ -17,11 +17,11 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
         with:
           deno-version: v2.x
-      - name: ShellCheck (niveau error : bloquant)
+      - name: "ShellCheck (niveau error, bloquant)"
         run: shellcheck -S error phalanx install.sh core/*.sh commands/*.sh tests/*.sh
       - name: Tests (sans réseau, sans modification du système)
         run: bash tests/run_tests.sh --no-shellcheck
       - name: Mutants de la sûreté du geste (chacun doit être tué)
         run: bash tests/mutants_surete.sh
-      - name: Enveloppe MCP (Deno : types, lint, tests)
+      - name: "Enveloppe MCP (Deno, types, lint, tests)"
         run: cd mcp && deno check server.ts main.ts && deno lint && deno test --allow-run --allow-read --allow-write --allow-env

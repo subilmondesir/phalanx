@@ -88,6 +88,13 @@ test_marque_et_promesses() {
     fi
 }
 
+test_workflows_lisibles() {
+    test_group "Workflows GitHub : un nom d'étape ne contient pas « : » hors guillemets"
+    test_case "aucun « name: … : … » non guillemeté (YAML invalide : le workflow ne démarre pas, aucune étape ne tourne)"
+    local hit; hit="$(grep -nE '^[[:space:]]*(- )?name:[[:space:]]+[^"'"'"'[:space:]].*:[[:space:]]' "${PHALANX_ROOT}"/.github/workflows/*.yml || true)"
+    assert_empty "$hit"
+}
+
 main() {
     test_suite_start "PHALANX :: Vérité publique"
     test_commandes_du_readme
@@ -96,6 +103,7 @@ main() {
     test_licence
     test_pas_de_tube
     test_marque_et_promesses
+    test_workflows_lisibles
     echo ""
     test_suite_end
 }
